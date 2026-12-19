@@ -1,0 +1,1241 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>馬券・マークカード風 買い目シートメーカー</title>
+  <meta name="description" content="JRA公式8色枠番カラー対応。JRA印刷用PDFの自動読込や自動点数計算を備えた馬券・マークカード風買い目シート作成アプリ。">
+  <meta property="og:title" content="馬券・マークカード風 買い目シートメーカー">
+  <meta property="og:description" content="JRA公式8色枠番カラー対応。馬券風ビューとマークカード風ビューを切り替えて、購入時の見やすさを劇的に改善します。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="./ogp.svg">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="apple-touch-icon" href="./favicon.svg">
+  <!-- Tailwind CSS (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PDF.js (Mozilla) for JRA Official PDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
+  <!-- Tesseract.js v5 (Fallback Browser OCR for Images) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans JP', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* JRA Official 8 Bracket Colors */
+    .waku-1 { background-color: #FFFFFF; color: #0F172A; border: 2px solid #94A3B8; }
+    .waku-2 { background-color: #1E293B; color: #FFFFFF; border: 2px solid #0F172A; }
+    .waku-3 { background-color: #DC2626; color: #FFFFFF; border: 2px solid #991B1B; }
+    .waku-4 { background-color: #2563EB; color: #FFFFFF; border: 2px solid #1E40AF; }
+    .waku-5 { background-color: #EAB308; color: #0F172A; border: 2px solid #A16207; }
+    .waku-6 { background-color: #16A34A; color: #FFFFFF; border: 2px solid #166534; }
+    .waku-7 { background-color: #EA580C; color: #FFFFFF; border: 2px solid #9A3412; }
+    .waku-8 { background-color: #EC4899; color: #FFFFFF; border: 2px solid #9D174D; }
+
+    /* Ticket Texture */
+    .ticket-card {
+      background: linear-gradient(135deg, #f8fafc 0%, #f0fdf4 100%);
+      border: 2px solid #047857;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+      position: relative;
+      overflow: hidden;
+    }
+    .ticket-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(#059669 0.7px, transparent 0.7px);
+      background-size: 14px 14px;
+      opacity: 0.06;
+      pointer-events: none;
+    }
+    .ticket-purchased {
+      opacity: 0.55;
+      filter: grayscale(40%);
+    }
+    .ticket-purchased::after {
+      content: "購入済";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-12deg);
+      font-size: 2rem;
+      font-weight: 900;
+      color: #DC2626;
+      border: 4px solid #DC2626;
+      padding: 0.15rem 0.75rem;
+      border-radius: 0.5rem;
+      letter-spacing: 0.2em;
+      background-color: rgba(255, 255, 255, 0.85);
+      pointer-events: none;
+      z-index: 10;
+    }
+    .drop-active {
+      border-color: #059669 !important;
+      background-color: #ecfdf5 !important;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background-color: #fff; }
+      .ticket-card { break-inside: avoid; box-shadow: none; }
+      .max-w-6xl { max-width: 100% !important; padding: 0 !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-16">
+  <!-- Header -->
+  <header class="bg-emerald-900 text-white shadow-md no-print">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <img src="./favicon.svg" alt="アイコン" class="w-10 h-10 rounded-lg shadow">
+        <div>
+          <h1 class="text-xl font-black tracking-tight flex items-center gap-2">
+            馬券・マークカード風 買い目シート
+          </h1>
+          <p class="text-xs text-emerald-200">JRA公式8色枠番カラー / 自動点数計算 / JRA印刷用PDF・スクショ読込</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="loadSampleRace()" class="bg-amber-500 hover:bg-amber-400 text-slate-900 font-bold text-xs px-3 py-2 rounded-lg transition shadow-sm">
+          サンプル読込 (有馬記念)
+        </button>
+        <button onclick="window.print()" class="bg-white/15 hover:bg-white/25 text-white font-bold text-xs px-3 py-2 rounded-lg transition border border-white/20">
+          印刷 / PDF保存
+        </button>
+        <button onclick="clearAllData()" class="bg-rose-600/90 hover:bg-rose-600 text-white font-bold text-xs px-3 py-2 rounded-lg transition">
+          全消去
+        </button>
+      </div>
+    </div>
+  </header>
+
+    <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <!-- Saved Races (IndexedDB) Bar -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 no-print">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-5 bg-indigo-600 rounded-sm inline-block"></span>
+          <h2 class="text-sm font-bold text-slate-800">保存済みレース (ブラウザ内DB / IndexedDB)</h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="saveCurrentRaceToDB(false)" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-3 py-1.5 rounded-lg transition shadow-sm">
+            現在のレースをDBに保存
+          </button>
+          <button onclick="saveCurrentRaceToDB(true)" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-3 py-1.5 rounded-lg border border-slate-300 transition">
+            別名で新規保存
+          </button>
+        </div>
+      </div>
+      <div id="savedRacesList" class="flex flex-wrap gap-2 text-xs text-slate-400">
+        まだ保存されたレースはありません。
+      </div>
+    </section>
+
+    <!-- Top Section: Race Info & PDF/Image Loader -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 no-print">
+      <!-- Race Info -->
+      <section class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+            <span class="w-2.5 h-5 bg-emerald-600 rounded-sm inline-block"></span>
+            レース情報
+          </h2>
+          <span class="text-xs text-slate-400">自動保存されます</span>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">開催場</label>
+            <select id="raceCourse" onchange="saveAndRender()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+              <option value="中山">中山</option>
+              <option value="東京">東京</option>
+              <option value="阪神">阪神</option>
+              <option value="京都">京都</option>
+              <option value="札幌">札幌</option>
+              <option value="函館">函館</option>
+              <option value="福島">福島</option>
+              <option value="新潟">新潟</option>
+              <option value="中京">中京</option>
+              <option value="小倉">小倉</option>
+              <option value="大井">大井</option>
+              <option value="その他">その他</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">レース番号</label>
+            <select id="raceNum" onchange="saveAndRender()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+              <option value="1R">1R</option><option value="2R">2R</option><option value="3R">3R</option>
+              <option value="4R">4R</option><option value="5R">5R</option><option value="6R">6R</option>
+              <option value="7R">7R</option><option value="8R">8R</option><option value="9R">9R</option>
+              <option value="10R">10R</option><option value="11R" selected>11R</option><option value="12R">12R</option>
+            </select>
+          </div>
+          <div class="col-span-2">
+            <label class="block text-xs font-bold text-slate-600 mb-1">レース名</label>
+            <input type="text" id="raceName" oninput="saveAndRender()" placeholder="例：朝日杯フューチュリティステークス" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">出走頭数</label>
+            <input type="number" id="horseCount" min="2" max="18" value="18" onchange="onHorseCountChange()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1">日付 (任意)</label>
+            <input type="date" id="raceDate" onchange="saveAndRender()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+          </div>
+        </div>
+      </section>
+
+      <!-- JRA PDF / Screenshot Loader Panel -->
+      <section class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+            <span class="w-2.5 h-5 bg-sky-600 rounded-sm inline-block"></span>
+            出馬表の自動読み込み (JRA印刷用PDF / スクショ)
+          </h2>
+          <span class="text-xs bg-emerald-50 text-emerald-700 font-bold px-2.5 py-0.5 rounded-full border border-emerald-200">PDF推奨・無料</span>
+        </div>
+
+        <div id="loaderDropZone" class="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center transition cursor-pointer hover:border-emerald-500 hover:bg-emerald-50/40" onclick="document.getElementById('loaderFileInput').click()">
+          <input type="file" id="loaderFileInput" accept=".pdf,application/pdf,image/*" class="hidden" onchange="handleLoaderFileSelect(event)">
+          <p class="text-sm font-bold text-slate-700">ここに「出馬表PDF」または「スクショ画像」をドラッグ＆ドロップ</p>
+          <p class="text-xs text-slate-500 mt-1">またはクリックして選択 / 画像は <kbd class="px-1.5 py-0.5 bg-slate-200 rounded text-[10px] font-bold">Ctrl+V</kbd> で貼り付け可</p>
+        </div>
+
+        <!-- Progress -->
+        <div id="loaderProgressBox" class="hidden space-y-1.5">
+          <div class="flex justify-between text-xs font-bold text-slate-600">
+            <span id="loaderStatusText">読み込み中...</span>
+            <span id="loaderPercentText">0%</span>
+          </div>
+          <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+            <div id="loaderProgressBar" class="bg-sky-600 h-2.5 rounded-full transition-all duration-200" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Preview & Edit -->
+        <div id="loaderPreviewBox" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold text-slate-700">抽出結果のプレビュー（編集可能）</h3>
+            <div class="flex gap-2">
+              <button onclick="addTempRow()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded border border-slate-300">+ 行を追加</button>
+              <button onclick="applyTempToRoster()" class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1 rounded shadow-sm">出馬表に登録</button>
+            </div>
+          </div>
+          <div class="max-h-52 overflow-y-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 text-slate-600 sticky top-0 border-b border-slate-200">
+                <tr>
+                  <th class="py-1.5 px-2 w-14">枠</th>
+                  <th class="py-1.5 px-2 w-14">馬番</th>
+                  <th class="py-1.5 px-2">馬名</th>
+                  <th class="py-1.5 px-2 w-10 text-center">削</th>
+                </tr>
+              </thead>
+              <tbody id="loaderPreviewBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <details class="text-xs">
+            <summary class="cursor-pointer text-slate-500 hover:text-slate-800 font-bold">抽出された生テキストを確認・再解析</summary>
+            <textarea id="loaderRawText" rows="5" class="w-full mt-2 p-2 border border-slate-300 rounded-lg font-mono text-xs"></textarea>
+            <button onclick="reparseRawText()" class="mt-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold px-3 py-1 rounded text-xs">テキストから再解析</button>
+          </details>
+        </div>
+      </section>
+    </div>
+
+    <!-- Roster Quick Tap Bar -->
+    <section id="rosterSection" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-2.5 no-print">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-bold text-slate-800">登録済み出馬表（タップで買い目入力へ）</h2>
+        <button onclick="clearRoster()" class="text-xs text-rose-600 hover:underline font-bold">出馬表をクリア</button>
+      </div>
+      <div id="rosterButtons" class="flex flex-wrap gap-2"></div>
+    </section>
+
+    <!-- Bet Input Form -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4 no-print">
+      <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+        <span class="w-2.5 h-5 bg-amber-500 rounded-sm inline-block"></span>
+        買い目を追加
+      </h2>
+
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">券種</label>
+          <select id="betType" onchange="onBetConfigChange()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold focus:ring-2 focus:ring-emerald-500 outline-none">
+            <option value="単勝">単勝</option>
+            <option value="複勝">複勝</option>
+            <option value="枠連">枠連</option>
+            <option value="馬連">馬連</option>
+            <option value="ワイド">ワイド</option>
+            <option value="馬単">馬単</option>
+            <option value="3連複">3連複</option>
+            <option value="3連単" selected>3連単</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">買い方</label>
+          <select id="betMethod" onchange="onBetConfigChange()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold focus:ring-2 focus:ring-emerald-500 outline-none">
+            <option value="通常">通常</option>
+            <option value="ボックス">ボックス</option>
+            <option value="フォーメーション">フォーメーション</option>
+            <option value="流し">流し (軸1頭)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">1点あたりの金額 (円)</label>
+          <input type="number" id="betAmount" value="100" min="100" step="100" oninput="updateBetPreview()" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono-num font-bold focus:ring-2 focus:ring-emerald-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">メモ (任意)</label>
+          <input type="text" id="betMemo" placeholder="例：本線、押さえ" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+        </div>
+      </div>
+
+      <!-- Dynamic Selector Area -->
+      <div id="selectorArea" class="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-4"></div>
+
+      <!-- Preview & Add Button -->
+      <div class="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200">
+        <div class="text-sm font-bold text-slate-700">
+          組数: <span id="previewCount" class="font-mono-num text-lg text-emerald-700">0</span> 点 /
+          合計金額: <span id="previewTotal" class="font-mono-num text-lg text-rose-600">0</span> 円
+        </div>
+        <div class="flex gap-2">
+          <button onclick="resetSelection()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-sm px-4 py-2 rounded-lg transition">選択リセット</button>
+          <button onclick="addBet()" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm px-6 py-2 rounded-lg transition shadow-sm">＋ 買い目を追加</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Display Controls & Summary -->
+    <section class="flex flex-wrap items-center justify-between gap-4 bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4">
+      <div>
+        <div class="text-xs font-bold text-slate-500" id="sheetHeaderMeta">阪神 11R</div>
+        <div class="text-xl font-black text-slate-900" id="sheetHeaderTitle">買い目シート</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-4">
+        <div class="text-right">
+          <div class="text-xs font-bold text-slate-500">合計点数 / 総購入額</div>
+          <div class="font-mono-num font-black text-lg text-slate-900">
+            <span id="summaryPoints">0</span> 点 / <span id="summaryAmount" class="text-rose-600">0</span> 円
+          </div>
+        </div>
+        <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden no-print">
+          <button id="btnViewTicket" onclick="setViewMode('ticket')" class="px-3 py-1.5 text-xs font-bold bg-emerald-700 text-white">馬券風</button>
+          <button id="btnViewTable" onclick="setViewMode('table')" class="px-3 py-1.5 text-xs font-bold bg-white text-slate-700 hover:bg-slate-100">マークカード/表</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Betting Sheet Output -->
+    <section id="sheetContainer"></section>
+  </main>
+
+  <script>
+    // ---------- State ----------
+    let state = {
+      raceCourse: '阪神',
+      raceNum: '11R',
+      raceName: '',
+      horseCount: 18,
+      raceDate: '',
+      viewMode: 'ticket',
+      roster: [], // [{waku, num, name}]
+      bets: [],   // [{id, type, method, selections, count, amount, memo, purchased}]
+    };
+
+    let sel = { a: [], b: [], c: [] };
+    let tempRows = [];
+
+    // ---------- JRA Official Bracket Calculation ----------
+    function getWaku(num, total) {
+      if (total <= 8) return Math.min(Math.max(num, 1), 8);
+      const base = Math.floor(total / 8);
+      const extra = total % 8;
+      let current = 0;
+      for (let w = 1; w <= 8; w++) {
+        const size = (w > 8 - extra) ? base + 1 : base;
+        current += size;
+        if (num <= current) return w;
+      }
+      return 8;
+    }
+
+    function getBadgeHtml(num, isWakuOnly = false, size = 'md') {
+      const waku = isWakuOnly ? num : getWaku(num, state.horseCount);
+      const cls = size === 'sm' ? 'w-7 h-7 text-xs' : 'w-9 h-9 text-sm';
+      return `<span class="inline-flex items-center justify-center rounded-md font-mono-num font-black shadow-sm ${cls} waku-${waku}">${num}</span>`;
+    }
+
+    // ---------- Local Storage ----------
+    function saveState() {
+      localStorage.setItem('keiba_betting_sheet_v2', JSON.stringify(state));
+    }
+
+    function loadState() {
+      const raw = localStorage.getItem('keiba_betting_sheet_v2');
+      if (raw) {
+        try { state = { ...state, ...JSON.parse(raw) }; } catch (e) {}
+      }
+      document.getElementById('raceCourse').value = state.raceCourse;
+      document.getElementById('raceNum').value = state.raceNum;
+      document.getElementById('raceName').value = state.raceName;
+      document.getElementById('horseCount').value = state.horseCount;
+      document.getElementById('raceDate').value = state.raceDate;
+      setViewMode(state.viewMode, false);
+    }
+
+    function saveAndRender() {
+      state.raceCourse = document.getElementById('raceCourse').value;
+      state.raceNum = document.getElementById('raceNum').value;
+      state.raceName = document.getElementById('raceName').value;
+      state.horseCount = parseInt(document.getElementById('horseCount').value, 10) || 18;
+      state.raceDate = document.getElementById('raceDate').value;
+      saveState();
+      renderSheet();
+    }
+
+    function onHorseCountChange() {
+      saveAndRender();
+      renderSelectorArea();
+      renderRoster();
+    }
+
+    function clearAllData() {
+      if (!confirm('レース情報・出馬表・買い目をすべて消去しますか？')) return;
+      state.bets = [];
+      state.roster = [];
+      state.raceName = '';
+      document.getElementById('raceName').value = '';
+      resetSelection();
+      saveState();
+      renderRoster();
+      renderSheet();
+    }
+
+    // ---------- Sample Race ----------
+    function loadSampleRace() {
+      state.raceCourse = '中山';
+      state.raceNum = '11R';
+      state.raceName = '有馬記念 (G1)';
+      state.horseCount = 16;
+      state.roster = [
+        { waku: 1, num: 1, name: 'ダノンデサイル' },
+        { waku: 1, num: 2, name: 'ドウデュース' },
+        { waku: 2, num: 3, name: 'アーバンシック' },
+        { waku: 2, num: 4, name: 'ブローザホーン' },
+        { waku: 3, num: 5, name: 'ベラジオオペラ' },
+        { waku: 3, num: 6, name: 'ローシャムパーク' },
+        { waku: 4, num: 7, name: 'スターズオンアース' },
+        { waku: 4, num: 8, name: 'レガレイラ' },
+        { waku: 5, num: 9, name: 'ディープボンド' },
+        { waku: 5, num: 10, name: 'プログノーシス' },
+        { waku: 6, num: 11, name: 'ジャスティンパレス' },
+        { waku: 6, num: 12, name: 'シュトルーヴェ' },
+        { waku: 7, num: 13, name: 'スタニングローズ' },
+        { waku: 7, num: 14, name: 'ダノンベルーガ' },
+        { waku: 8, num: 15, name: 'ハヤヤッコ' },
+        { waku: 8, num: 16, name: 'シャフリヤール' },
+      ];
+      state.bets = [
+        { id: Date.now() + 1, type: '3連単', method: 'フォーメーション', selections: { a: [2], b: [1, 3, 5, 8], c: [1, 3, 5, 7, 8, 11, 16] }, count: 24, amount: 100, memo: '本線', purchased: false },
+        { id: Date.now() + 2, type: '馬連', method: '流し', selections: { a: [2], b: [1, 3, 5, 8, 11] }, count: 5, amount: 500, memo: '押さえ', purchased: true },
+        { id: Date.now() + 3, type: 'ワイド', method: 'ボックス', selections: { a: [1, 3, 8] }, count: 3, amount: 300, memo: '3歳勢BOX', purchased: false },
+      ];
+      document.getElementById('raceCourse').value = state.raceCourse;
+      document.getElementById('raceNum').value = state.raceNum;
+      document.getElementById('raceName').value = state.raceName;
+      document.getElementById('horseCount').value = state.horseCount;
+      saveState();
+      renderRoster();
+      renderSelectorArea();
+      renderSheet();
+    }
+
+    // ---------- PDF & Image Loader ----------
+    const dropZone = document.getElementById('loaderDropZone');
+    ['dragenter', 'dragover'].forEach(evt => {
+      dropZone.addEventListener(evt, e => { e.preventDefault(); dropZone.classList.add('drop-active'); });
+    });
+    ['dragleave', 'drop'].forEach(evt => {
+      dropZone.addEventListener(evt, e => { e.preventDefault(); dropZone.classList.remove('drop-active'); });
+    });
+    dropZone.addEventListener('drop', e => {
+      const file = e.dataTransfer.files[0];
+      if (file) handleFile(file);
+    });
+    document.addEventListener('paste', e => {
+      const items = (e.clipboardData || window.clipboardData).items;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          handleFile(item.getAsFile());
+          break;
+        }
+      }
+    });
+
+    function handleLoaderFileSelect(e) {
+      const file = e.target.files[0];
+      if (file) handleFile(file);
+    }
+
+    function handleFile(file) {
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        runPdfLoader(file);
+      } else if (file.type.startsWith('image/')) {
+        runImageOcr(file);
+      } else {
+        alert('PDFまたは画像ファイル（PNG/JPG等）を選択してください。');
+      }
+    }
+
+    function setProgress(text, pct) {
+      const box = document.getElementById('loaderProgressBox');
+      box.classList.remove('hidden');
+      document.getElementById('loaderStatusText').textContent = text;
+      document.getElementById('loaderPercentText').textContent = `${pct}%`;
+      document.getElementById('loaderProgressBar').style.width = `${pct}%`;
+    }
+
+    async function runPdfLoader(file) {
+      document.getElementById('loaderPreviewBox').classList.add('hidden');
+      setProgress('PDFを読み込み中...', 20);
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        let fullText = '';
+        let nameColText = '';
+        for (let i = 1; i <= pdf.numPages; i++) {
+          setProgress(`PDFページを解析中 (${i}/${pdf.numPages})...`, Math.round(20 + (i / pdf.numPages) * 60));
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: 1.0 });
+          const content = await page.getTextContent();
+          const items = content.items
+            .filter(it => it.str && it.str.trim() !== '')
+            .map(it => ({ str: it.str.trim(), x: it.transform[4], y: it.transform[5] }));
+
+          // Full text (for race metadata & raw preview)
+          const allSorted = [...items].sort((a, b) => {
+            if (Math.abs(a.y - b.y) > 4) return b.y - a.y;
+            return a.x - b.x;
+          });
+          const allLines = [];
+          let cur = [];
+          let ly = null;
+          for (const it of allSorted) {
+            if (ly === null || Math.abs(it.y - ly) <= 4) {
+              cur.push(it.str);
+            } else {
+              allLines.push(cur.join(' '));
+              cur = [it.str];
+            }
+            ly = it.y;
+          }
+          if (cur.length) allLines.push(cur.join(' '));
+          fullText += allLines.join('\n') + '\n';
+
+          // Column-aware extraction: find 馬名 header X-position to isolate the horse name column
+          let nameColMinX = viewport.width * 0.04;
+          let nameColMaxX = viewport.width * 0.30;
+          const headerItem = items.find(it => it.str.includes('馬名'));
+          if (headerItem) {
+            nameColMinX = Math.max(0, headerItem.x - 15);
+            nameColMaxX = headerItem.x + viewport.width * 0.22;
+          }
+          const colItems = items
+            .filter(it => it.x >= nameColMinX && it.x <= nameColMaxX)
+            .sort((a, b) => {
+              if (Math.abs(a.y - b.y) > 4) return b.y - a.y;
+              return a.x - b.x;
+            });
+          const colLines = [];
+          cur = [];
+          ly = null;
+          for (const it of colItems) {
+            if (ly === null || Math.abs(it.y - ly) <= 4) {
+              cur.push(it.str);
+            } else {
+              colLines.push(cur.join(' '));
+              cur = [it.str];
+            }
+            ly = it.y;
+          }
+          if (cur.length) colLines.push(cur.join(' '));
+          nameColText += colLines.join('\n') + '\n';
+        }
+        document.getElementById('loaderRawText').value = nameColText.trim() ? nameColText : fullText;
+        extractRaceMetaFromText(fullText);
+        tempRows = parseJraPdfOrText(nameColText.trim() ? nameColText : fullText);
+        renderTempPreview();
+        document.getElementById('loaderPreviewBox').classList.remove('hidden');
+        setProgress(`PDF解析完了 (${tempRows.length}頭 抽出)`, 100);
+      } catch (err) {
+        console.error(err);
+        setProgress('PDFの読み込みに失敗しました。', 0);
+      }
+    }
+
+    async function runImageOcr(file) {
+      document.getElementById('loaderPreviewBox').classList.add('hidden');
+      setProgress('画像を準備中...', 5);
+      try {
+        const result = await Tesseract.recognize(file, 'jpn', {
+          logger: m => {
+            if (m.status) {
+              const label = m.status === 'recognizing text' ? '文字を解析中...' : '言語データを読み込み中...';
+              const pct = typeof m.progress === 'number' ? Math.round(m.progress * 100) : 0;
+              setProgress(label, pct);
+            }
+          }
+        });
+        const text = result.data.text || '';
+        document.getElementById('loaderRawText').value = text;
+        extractRaceMetaFromText(text);
+        tempRows = parseJraPdfOrText(text);
+        renderTempPreview();
+        document.getElementById('loaderPreviewBox').classList.remove('hidden');
+        setProgress(`OCR解析完了 (${tempRows.length}頭 抽出)`, 100);
+      } catch (err) {
+        console.error(err);
+        setProgress('OCRエラーが発生しました。', 0);
+      }
+    }
+
+    function extractRaceMetaFromText(text) {
+      const courseMatch = text.match(/(札幌|函館|福島|新潟|東京|中山|中京|京都|阪神|小倉)\s*([1-9]|1[0-2])R/);
+      if (courseMatch) {
+        state.raceCourse = courseMatch[1];
+        state.raceNum = courseMatch[2] + 'R';
+        document.getElementById('raceCourse').value = state.raceCourse;
+        document.getElementById('raceNum').value = state.raceNum;
+      }
+      const dateMatch = text.match(/(20\d{2})年(\d{1,2})月(\d{1,2})日/);
+      if (dateMatch) {
+        const yyyy = dateMatch[1];
+        const mm = dateMatch[2].padStart(2, '0');
+        const dd = dateMatch[3].padStart(2, '0');
+        state.raceDate = `${yyyy}-${mm}-${dd}`;
+        document.getElementById('raceDate').value = state.raceDate;
+      }
+      const nameMatch = text.match(/第\d+回\s*([^\s\n(（]+(?:ステークス|賞|記念|カップ|ダービー|オークス|Ｓ|Ｇ|C|S))/);
+      if (nameMatch) {
+        state.raceName = nameMatch[0].trim();
+        document.getElementById('raceName').value = state.raceName;
+      }
+    }
+
+    function parseJraPdfOrText(text) {
+      // Words that are definitely NOT horse names in JRA print PDFs
+      const excludeWords = new Set([
+        '馬名', '単勝', 'オッズ', '人気', '戦績', '総賞金', '馬体重', '馬主名', '調教師名', '血統',
+        '性齢毛色', '負担重量', '騎手名', 'レーティング', 'コース', 'レコード', '発走', '本賞金',
+        '付加賞', '父', '母', '札幌', '函館', '福島', '新潟', '東京', '中山', '中京', '京都', '阪神', '小倉',
+        'プレレーティング', 'プレ', 'レーティング'
+      ]);
+
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const candidates = [];
+
+      for (const line of lines) {
+        // Ignore lines with race results / pedigree / dates / weights
+        if (/^\d{4}\./.test(line) || line.includes('万円') || line.includes('kg') || line.includes('芝') || line.includes('ダ') || line.includes('人気') && !/^[ァ-ヶー]{2,10}\s+\d+\.\d+/.test(line)) {
+          continue;
+        }
+        // Pattern 1: pure katakana horse name (possibly followed by odds)
+        const m1 = line.match(/^([ァ-ヶー・]{2,10})(?:\s*\d+\.\d+.*)?$/);
+        if (m1) {
+          const name = m1[1].replace(/・/g, '');
+          if (!excludeWords.has(name) && !name.startsWith('父') && !name.startsWith('母')) {
+            candidates.push(name);
+          }
+          continue;
+        }
+        // Pattern 2: horse number + katakana name on the same line
+        const m2 = line.match(/^(?:[1-8]\s+)?([1-9]|1[0-8])\s+([ァ-ヶー]{2,10})(?:\s|$)/);
+        if (m2) {
+          const num = parseInt(m2[1], 10);
+          const name = m2[2];
+          if (!excludeWords.has(name)) {
+            candidates.push({ explicitNum: num, name });
+          }
+        }
+      }
+
+      // Deduplicate keeping order
+      const rows = [];
+      const seenNames = new Set();
+      let autoNum = 1;
+
+      for (const item of candidates) {
+        const name = typeof item === 'string' ? item : item.name;
+        if (seenNames.has(name)) continue;
+        seenNames.add(name);
+        const num = typeof item === 'string' ? autoNum : item.explicitNum;
+        if (num <= 18) {
+          rows.push({ waku: getWaku(num, 18), num, name });
+          autoNum = Math.max(autoNum, num) + 1;
+        }
+      }
+
+      // Recalculate JRA brackets based on extracted horse count
+      const total = rows.length || 18;
+      return rows.map((r, i) => {
+        const num = r.num || (i + 1);
+        return { waku: getWaku(num, total), num, name: r.name };
+      }).sort((a, b) => a.num - b.num);
+    }
+
+    function reparseRawText() {
+      const text = document.getElementById('loaderRawText').value;
+      extractRaceMetaFromText(text);
+      tempRows = parseJraPdfOrText(text);
+      renderTempPreview();
+    }
+
+    function renderTempPreview() {
+      const tbody = document.getElementById('loaderPreviewBody');
+      tbody.innerHTML = tempRows.map((row, idx) => `
+        <tr>
+          <td class="p-1.5"><input type="number" min="1" max="8" value="${row.waku}" onchange="tempRows[${idx}].waku=parseInt(this.value,10)||1" class="w-12 border rounded px-1 py-0.5 text-center font-mono-num"></td>
+          <td class="p-1.5"><input type="number" min="1" max="18" value="${row.num}" onchange="tempRows[${idx}].num=parseInt(this.value,10)||1" class="w-12 border rounded px-1 py-0.5 text-center font-mono-num"></td>
+          <td class="p-1.5"><input type="text" value="${row.name}" onchange="tempRows[${idx}].name=this.value" class="w-full border rounded px-2 py-0.5"></td>
+          <td class="p-1.5 text-center"><button onclick="tempRows.splice(${idx},1);renderTempPreview();" class="text-rose-600 font-bold hover:underline">×</button></td>
+        </tr>
+      `).join('');
+    }
+
+    function addTempRow() {
+      const nextNum = tempRows.length ? Math.max(...tempRows.map(r => r.num)) + 1 : 1;
+      tempRows.push({ waku: getWaku(nextNum, Math.max(nextNum, state.horseCount)), num: nextNum, name: '' });
+      renderTempPreview();
+    }
+
+    function applyTempToRoster() {
+      state.roster = tempRows.filter(r => r.num >= 1 && r.num <= 18).sort((a, b) => a.num - b.num);
+      if (state.roster.length > 0) {
+        const maxNum = Math.max(...state.roster.map(r => r.num));
+        state.horseCount = Math.min(Math.max(maxNum, 2), 18);
+        document.getElementById('horseCount').value = state.horseCount;
+      }
+      saveState();
+      renderRoster();
+      renderSelectorArea();
+      renderSheet();
+      alert(`${state.roster.length}頭の出馬表を登録しました！`);
+    }
+
+    function clearRoster() {
+      state.roster = [];
+      saveState();
+      renderRoster();
+    }
+
+    function renderRoster() {
+      const sec = document.getElementById('rosterSection');
+      const box = document.getElementById('rosterButtons');
+      if (!state.roster || state.roster.length === 0) {
+        sec.classList.add('hidden');
+        return;
+      }
+      sec.classList.remove('hidden');
+      box.innerHTML = state.roster.map(h => `
+        <button onclick="quickTapHorse(${h.num})" class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-400 transition text-xs font-bold">
+          <span class="w-5 h-5 inline-flex items-center justify-center rounded text-[11px] font-mono-num waku-${h.waku || getWaku(h.num, state.horseCount)}">${h.num}</span>
+          <span>${h.name || '無名'}</span>
+        </button>
+      `).join('');
+    }
+
+    function quickTapHorse(num) {
+      const type = document.getElementById('betType').value;
+      if (type === '枠連') {
+        toggleSelectNum('a', getWaku(num, state.horseCount));
+      } else {
+        toggleSelectNum('a', num);
+      }
+    }
+
+    // ---------- Bet Selector UI ----------
+    function getMethodConfig(type, method) {
+      const isWaku = type === '枠連';
+      const maxNum = isWaku ? 8 : state.horseCount;
+      if (type === '単勝' || type === '複勝') {
+        return { rows: [{ key: 'a', label: '購入する馬番' }], maxNum, isWaku };
+      }
+      const need3 = (type === '3連複' || type === '3連単');
+      if (method === 'ボックス') return { rows: [{ key: 'a', label: 'ボックスで選ぶ番号' }], maxNum, isWaku };
+      if (method === '流し') return { rows: [{ key: 'a', label: '軸 (1頭)' }, { key: 'b', label: '相手' }], maxNum, isWaku };
+      if (method === 'フォーメーション') {
+        const rows = [{ key: 'a', label: '1頭目 / 1着' }, { key: 'b', label: '2頭目 / 2着' }];
+        if (need3) rows.push({ key: 'c', label: '3頭目 / 3着' });
+        return { rows, maxNum, isWaku };
+      }
+      const rows = [{ key: 'a', label: '1頭目' }, { key: 'b', label: '2頭目' }];
+      if (need3) rows.push({ key: 'c', label: '3頭目' });
+      return { rows, maxNum, isWaku };
+    }
+
+    function onBetConfigChange() {
+      const type = document.getElementById('betType').value;
+      const methodSel = document.getElementById('betMethod');
+      if (type === '単勝' || type === '複勝') {
+        methodSel.value = '通常';
+        methodSel.disabled = true;
+      } else {
+        methodSel.disabled = false;
+      }
+      resetSelection();
+      renderSelectorArea();
+    }
+
+    function renderSelectorArea() {
+      const type = document.getElementById('betType').value;
+      const method = document.getElementById('betMethod').value;
+      const cfg = getMethodConfig(type, method);
+      const area = document.getElementById('selectorArea');
+
+      area.innerHTML = cfg.rows.map(r => {
+        const buttons = [];
+        for (let n = 1; n <= cfg.maxNum; n++) {
+          const active = sel[r.key].includes(n);
+          const waku = cfg.isWaku ? n : getWaku(n, state.horseCount);
+          const ringClass = active ? 'ring-4 ring-emerald-500 scale-105 opacity-100' : 'opacity-65 hover:opacity-100';
+          buttons.push(`
+            <button type="button" onclick="toggleSelectNum('${r.key}', ${n})"
+              class="w-10 h-10 rounded-lg font-mono-num font-black text-sm transition ${ringClass} waku-${waku}">
+              ${n}
+            </button>
+          `);
+        }
+        return `
+          <div class="space-y-1.5">
+            <div class="text-xs font-bold text-slate-700">${r.label} <span class="text-slate-400">(選択中: ${sel[r.key].length ? sel[r.key].join(', ') : 'なし'})</span></div>
+            <div class="flex flex-wrap gap-2">${buttons.join('')}</div>
+          </div>
+        `;
+      }).join('');
+      updateBetPreview();
+    }
+
+    function toggleSelectNum(rowKey, num) {
+      const arr = sel[rowKey];
+      const idx = arr.indexOf(num);
+      if (idx >= 0) {
+        arr.splice(idx, 1);
+      } else {
+        arr.push(num);
+        arr.sort((x, y) => x - y);
+      }
+      renderSelectorArea();
+    }
+
+    function resetSelection() {
+      sel = { a: [], b: [], c: [] };
+      renderSelectorArea();
+    }
+
+    // ---------- Exact Combinations Calculator ----------
+    function calculateCombinations(type, method, s) {
+      const a = s.a || [], b = s.b || [], c = s.c || [];
+      if (type === '単勝' || type === '複勝') return a.length;
+
+      const isOrdered = (type === '馬単' || type === '3連単');
+      const is3 = (type === '3連複' || type === '3連単');
+      const isWaku = (type === '枠連');
+
+      const comb = (n, k) => {
+        if (n < k) return 0;
+        let res = 1;
+        for (let i = 1; i <= k; i++) res = res * (n - i + 1) / i;
+        return Math.round(res);
+      };
+      const perm = (n, k) => {
+        if (n < k) return 0;
+        let res = 1;
+        for (let i = 0; i < k; i++) res *= (n - i);
+        return res;
+      };
+
+      if (method === 'ボックス') {
+        const k = is3 ? 3 : 2;
+        return isOrdered ? perm(a.length, k) : comb(a.length, k);
+      }
+      if (method === '流し') {
+        if (a.length !== 1) return 0;
+        const axis = a[0];
+        const opp = b.filter(x => x !== axis);
+        if (is3) return isOrdered ? perm(opp.length, 2) : comb(opp.length, 2);
+        return opp.length;
+      }
+      const set = new Set();
+      if (!is3) {
+        for (const x of a) {
+          for (const y of b) {
+            if (!isWaku && x === y) continue;
+            const key = isOrdered ? `${x}-${y}` : [x, y].sort((p, q) => p - q).join('-');
+            set.add(key);
+          }
+        }
+        return set.size;
+      } else {
+        for (const x of a) {
+          for (const y of b) {
+            if (x === y) continue;
+            for (const z of c) {
+              if (z === x || z === y) continue;
+              const key = isOrdered ? `${x}-${y}-${z}` : [x, y, z].sort((p, q) => p - q).join('-');
+              set.add(key);
+            }
+          }
+        }
+        return set.size;
+      }
+    }
+
+    function updateBetPreview() {
+      const type = document.getElementById('betType').value;
+      const method = document.getElementById('betMethod').value;
+      const amount = parseInt(document.getElementById('betAmount').value, 10) || 100;
+      const count = calculateCombinations(type, method, sel);
+      document.getElementById('previewCount').textContent = count;
+      document.getElementById('previewTotal').textContent = (count * amount).toLocaleString();
+    }
+
+    function addBet() {
+      const type = document.getElementById('betType').value;
+      const method = document.getElementById('betMethod').value;
+      const amount = parseInt(document.getElementById('betAmount').value, 10) || 100;
+      const memo = document.getElementById('betMemo').value.trim();
+      const count = calculateCombinations(type, method, sel);
+
+      if (count <= 0) {
+        alert('有効な組み合わせになるように番号を選択してください。');
+        return;
+      }
+      state.bets.push({
+        id: Date.now(),
+        type,
+        method,
+        selections: { a: [...sel.a], b: [...sel.b], c: [...sel.c] },
+        count,
+        amount,
+        memo,
+        purchased: false
+      });
+      document.getElementById('betMemo').value = '';
+      resetSelection();
+      saveState();
+      renderSheet();
+    }
+
+    function togglePurchased(id) {
+      const item = state.bets.find(b => b.id === id);
+      if (item) {
+        item.purchased = !item.purchased;
+        saveState();
+        renderSheet();
+      }
+    }
+
+    function deleteBet(id) {
+      state.bets = state.bets.filter(b => b.id !== id);
+      saveState();
+      renderSheet();
+    }
+
+    function setViewMode(mode, persist = true) {
+      state.viewMode = mode;
+      const btnT = document.getElementById('btnViewTicket');
+      const btnTab = document.getElementById('btnViewTable');
+      if (mode === 'ticket') {
+        btnT.className = 'px-3 py-1.5 text-xs font-bold bg-emerald-700 text-white';
+        btnTab.className = 'px-3 py-1.5 text-xs font-bold bg-white text-slate-700 hover:bg-slate-100';
+      } else {
+        btnTab.className = 'px-3 py-1.5 text-xs font-bold bg-emerald-700 text-white';
+        btnT.className = 'px-3 py-1.5 text-xs font-bold bg-white text-slate-700 hover:bg-slate-100';
+      }
+      if (persist) saveState();
+      renderSheet();
+    }
+
+    // ---------- Sheet Renderer ----------
+    function renderSelectionBadges(bet, size = 'md') {
+      const isWaku = bet.type === '枠連';
+      const s = bet.selections;
+      const group = (arr) => arr.map(n => getBadgeHtml(n, isWaku, size)).join('');
+
+      if (bet.method === 'ボックス' || bet.type === '単勝' || bet.type === '複勝') {
+        return `<div class="flex flex-wrap gap-1.5">${group(s.a)}</div>`;
+      }
+      const sep = (bet.type === '馬単' || bet.type === '3連単') ? '→' : '−';
+      let html = `<div class="flex flex-wrap items-center gap-1.5">${group(s.a)}<span class="font-black text-slate-500 mx-0.5">${sep}</span>${group(s.b)}`;
+      if (s.c && s.c.length > 0 && (bet.type === '3連複' || bet.type === '3連単')) {
+        html += `<span class="font-black text-slate-500 mx-0.5">${sep}</span>${group(s.c)}`;
+      }
+      html += `</div>`;
+      return html;
+    }
+
+    function renderSheet() {
+      document.getElementById('sheetHeaderMeta').textContent = `${state.raceDate ? state.raceDate + ' ' : ''}${state.raceCourse} ${state.raceNum}`;
+      document.getElementById('sheetHeaderTitle').textContent = state.raceName || '買い目シート';
+
+      const totalPts = state.bets.reduce((acc, b) => acc + b.count, 0);
+      const totalAmt = state.bets.reduce((acc, b) => acc + b.count * b.amount, 0);
+      document.getElementById('summaryPoints').textContent = totalPts;
+      document.getElementById('summaryAmount').textContent = totalAmt.toLocaleString();
+
+      const container = document.getElementById('sheetContainer');
+      if (state.bets.length === 0) {
+        container.innerHTML = `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-400 font-bold">まだ買い目が追加されていません。上のフォームまたは「サンプル読込」から追加してください。</div>`;
+        return;
+      }
+
+      if (state.viewMode === 'ticket') {
+        container.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${state.bets.map(bet => `
+              <div class="ticket-card rounded-xl p-4 space-y-3 ${bet.purchased ? 'ticket-purchased' : ''}">
+                <div class="flex items-start justify-between relative z-20">
+                  <div>
+                    <div class="text-xs font-bold text-emerald-800">${state.raceCourse} ${state.raceNum} ${state.raceName}</div>
+                    <div class="flex items-center gap-2 mt-0.5">
+                      <span class="bg-emerald-800 text-white text-sm font-black px-2.5 py-0.5 rounded">${bet.type}</span>
+                      <span class="text-xs font-bold text-slate-600 bg-white/80 px-2 py-0.5 rounded border border-emerald-200">${bet.method}</span>
+                      ${bet.memo ? `<span class="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">${bet.memo}</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 no-print">
+                    <button onclick="togglePurchased(${bet.id})" class="text-xs font-bold px-2.5 py-1 rounded border transition ${bet.purchased ? 'bg-slate-200 text-slate-700 border-slate-300' : 'bg-white text-emerald-700 border-emerald-400 hover:bg-emerald-50'}">
+                      ${bet.purchased ? '戻す' : '購入済'}
+                    </button>
+                    <button onclick="deleteBet(${bet.id})" class="text-xs font-bold text-rose-600 bg-white border border-rose-200 hover:bg-rose-50 px-2 py-1 rounded">削除</button>
+                  </div>
+                </div>
+                <div class="py-1 relative z-10">
+                  ${renderSelectionBadges(bet, 'md')}
+                </div>
+                <div class="flex items-center justify-between border-t border-dashed border-emerald-400 pt-2 text-xs font-bold text-slate-700 relative z-10">
+                  <span>各 <span class="font-mono-num">${bet.amount.toLocaleString()}</span> 円 × <span class="font-mono-num">${bet.count}</span> 点</span>
+                  <span class="text-sm font-black text-slate-900">計 <span class="font-mono-num text-rose-600">${(bet.amount * bet.count).toLocaleString()}</span> 円</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-emerald-900 text-white text-xs">
+                <tr>
+                  <th class="py-2.5 px-3 w-16 text-center no-print">済</th>
+                  <th class="py-2.5 px-3">券種・買い方</th>
+                  <th class="py-2.5 px-3">買い目 (枠番カラー)</th>
+                  <th class="py-2.5 px-3 text-right">点数</th>
+                  <th class="py-2.5 px-3 text-right">単価</th>
+                  <th class="py-2.5 px-3 text-right">合計</th>
+                  <th class="py-2.5 px-3">メモ</th>
+                  <th class="py-2.5 px-3 text-center no-print">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200">
+                ${state.bets.map(bet => `
+                  <tr class="${bet.purchased ? 'bg-slate-100 opacity-60 line-through' : 'hover:bg-emerald-50/40'}">
+                    <td class="py-2.5 px-3 text-center no-print">
+                      <input type="checkbox" ${bet.purchased ? 'checked' : ''} onchange="togglePurchased(${bet.id})" class="w-4 h-4 accent-emerald-700 cursor-pointer">
+                    </td>
+                    <td class="py-2.5 px-3 font-bold whitespace-nowrap">
+                      <span class="text-emerald-800">${bet.type}</span>
+                      <span class="block text-[11px] text-slate-500">${bet.method}</span>
+                    </td>
+                    <td class="py-2.5 px-3">${renderSelectionBadges(bet, 'sm')}</td>
+                    <td class="py-2.5 px-3 text-right font-mono-num font-bold">${bet.count}点</td>
+                    <td class="py-2.5 px-3 text-right font-mono-num">${bet.amount.toLocaleString()}円</td>
+                    <td class="py-2.5 px-3 text-right font-mono-num font-black text-rose-600">${(bet.amount * bet.count).toLocaleString()}円</td>
+                    <td class="py-2.5 px-3 text-xs text-slate-600">${bet.memo || '-'}</td>
+                    <td class="py-2.5 px-3 text-center no-print">
+                      <button onclick="deleteBet(${bet.id})" class="text-xs text-rose-600 font-bold hover:underline">削除</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+    }
+
+    // ---------- IndexedDB (Browser Database for Multiple Races) ----------
+    const IDB_NAME = 'KeibaBettingSheetDB';
+    const IDB_VERSION = 1;
+    const IDB_STORE = 'races';
+    let currentRaceId = null;
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function getAllRacesFromDB() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const list = req.result || [];
+          list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          resolve(list);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveCurrentRaceToDB(forceNew = false) {
+      try {
+        const db = await openDB();
+        const id = (!forceNew && currentRaceId) ? currentRaceId : ('race_' + Date.now());
+        const record = {
+          id,
+          raceCourse: state.raceCourse,
+          raceNum: state.raceNum,
+          raceName: state.raceName || '無題のレース',
+          horseCount: state.horseCount,
+          raceDate: state.raceDate,
+          roster: JSON.parse(JSON.stringify(state.roster || [])),
+          bets: JSON.parse(JSON.stringify(state.bets || [])),
+          updatedAt: Date.now()
+        };
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          const req = store.put(record);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+        currentRaceId = id;
+        await renderSavedRaces();
+        alert(`「${record.raceCourse}${record.raceNum} ${record.raceName}」をIndexedDBに保存しました！`);
+      } catch (err) {
+        console.error(err);
+        alert('データベースへの保存に失敗しました。');
+      }
+    }
+
+    async function loadRaceFromDB(id) {
+      try {
+        const db = await openDB();
+        const record = await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const req = store.get(id);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        if (!record) return;
+        currentRaceId = record.id;
+        state.raceCourse = record.raceCourse;
+        state.raceNum = record.raceNum;
+        state.raceName = record.raceName;
+        state.horseCount = record.horseCount || 18;
+        state.raceDate = record.raceDate || '';
+        state.roster = record.roster || [];
+        state.bets = record.bets || [];
+
+        document.getElementById('raceCourse').value = state.raceCourse;
+        document.getElementById('raceNum').value = state.raceNum;
+        document.getElementById('raceName').value = state.raceName;
+        document.getElementById('horseCount').value = state.horseCount;
+        document.getElementById('raceDate').value = state.raceDate;
+
+        saveState();
+        resetSelection();
+        renderRoster();
+        renderSelectorArea();
+        renderSheet();
+        await renderSavedRaces();
+      } catch (err) {
+        console.error(err);
+        alert('レースの読み込みに失敗しました。');
+      }
+    }
+
+    async function deleteRaceFromDB(id, e) {
+      e.stopPropagation();
+      if (!confirm('この保存済みレースをデータベースから削除しますか？')) return;
+      try {
+        const db = await openDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          const req = store.delete(id);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+        if (currentRaceId === id) currentRaceId = null;
+        await renderSavedRaces();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function renderSavedRaces() {
+      const container = document.getElementById('savedRacesList');
+      if (!container) return;
+      try {
+        const list = await getAllRacesFromDB();
+        if (list.length === 0) {
+          container.innerHTML = '<span class="text-xs text-slate-400">まだ保存されたレースはありません。「現在のレースをDBに保存」で複数レースを管理できます。</span>';
+          return;
+        }
+        container.innerHTML = list.map(r => {
+          const isCurrent = r.id === currentRaceId;
+          const activeCls = isCurrent
+            ? 'bg-indigo-50 border-indigo-500 text-indigo-900 ring-2 ring-indigo-200'
+            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-indigo-50/60 hover:border-indigo-300';
+          return `
+            <div onclick="loadRaceFromDB('${r.id}')" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${activeCls}">
+              <span>${r.raceCourse}${r.raceNum}</span>
+              <span class="max-w-[140px] truncate">${r.raceName || '無題'}</span>
+              <span class="text-[10px] text-slate-500">(${(r.roster||[]).length}頭 / ${(r.bets||[]).length}件)</span>
+              <button type="button" onclick="deleteRaceFromDB('${r.id}', event)" class="ml-1 text-slate-400 hover:text-rose-600 font-black px-1" title="削除">×</button>
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // ---------- Init ----------
+    loadState();
+    renderRoster();
+    renderSelectorArea();
+    renderSheet();
+    renderSavedRaces();
+  </script>
+</body>
+</html>
